@@ -1,0 +1,9 @@
+.env
+/logs/
+/vendor/
+public/logs/
+*.log
+.DS_Store
+Thumbs.db
+# Contains sample credentials / tokens — do not commit real secrets
+KHTAPIN.postman_collection.json

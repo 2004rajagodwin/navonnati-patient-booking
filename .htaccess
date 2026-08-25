@@ -1,0 +1,50 @@
+# Protect sensitive paths when the project root is the Apache document root.
+# Prefer pointing DocumentRoot at /public in production.
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # --------------------------------------------------
+    # SECURITY - Block sensitive application paths
+    # --------------------------------------------------
+    RewriteRule ^(vendor|src|config|logs|scripts)(/|$) - [F,L]
+
+    RewriteRule ^(\.env|\.env\..*|composer\.(json|lock)|KHTAPIN\.postman_collection\.json)$ - [F,L]
+
+    # --------------------------------------------------
+    # PUBLIC FOLDER ROUTING
+    # --------------------------------------------------
+
+    # Prevent rewrite loop
+    RewriteRule ^public/ - [L]
+
+    # Root URL -> public folder
+    RewriteRule ^$ public/ [L]
+
+    # Existing files/folders in project root should not be rewritten
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+
+    # Internally route requests through public/
+    RewriteRule ^(.+)$ public/$1 [L]
+</IfModule>
+
+
+# --------------------------------------------------
+# PROTECT SENSITIVE FILES
+# --------------------------------------------------
+
+<FilesMatch "(^\.env|composer\.(json|lock)|.*\.log$)">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+
+    <IfModule !mod_authz_core.c>
+        Order deny,allow
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+
+# Disable directory listing
+Options -Indexes
