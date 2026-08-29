@@ -378,19 +378,19 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         }
         .spinner-box i { color: var(--brand); }
         .hint { font-size: .9rem; color: var(--muted); }
-        /* DD-MM-YYYY display for the appointment date field. The real
-           input[type=date] (#appointmentDate) is kept fully functional
-           (value, min/max, validation, native picker) but made invisible;
-           it sits on top so every click/tap still opens the native calendar.
-           #appointmentDateDisplay is a readonly text field underneath that
+        /* DD-MM-YYYY display for date fields (Appointment Date, Date of Birth).
+           The real input[type=date] (.date-native) is kept fully functional
+           (value, min/max, required, validation, native picker) but made
+           invisible; it sits on top so every click/tap still opens the native
+           calendar. .date-display is a readonly text field underneath that
            only ever shows "DD-MM-YYYY" or the picked date in that format. */
         .date-field-wrap { position: relative; }
-        .date-field-wrap #appointmentDateDisplay { padding-right: 2.6rem; }
+        .date-field-wrap .date-display { padding-right: 2.6rem; }
         .date-field-wrap .date-display-icon {
             position: absolute; right: .9rem; top: 50%; transform: translateY(-50%);
             color: #6c757d; pointer-events: none;
         }
-        .date-field-wrap input#appointmentDate {
+        .date-field-wrap input.date-native {
             position: absolute; inset: 0; width: 100%; height: 100%;
             opacity: 0; margin: 0; padding: 0; border: 0; cursor: pointer;
         }
@@ -565,9 +565,9 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         <p class="hint">Doctor: <strong id="dateDoctorLabel"></strong></p>
         <label class="form-label fw-semibold">Date</label>
         <div class="date-field-wrap">
-            <input type="text" id="appointmentDateDisplay" class="form-control" readonly placeholder="DD-MM-YYYY">
+            <input type="text" id="appointmentDateDisplay" class="form-control date-display" readonly placeholder="DD-MM-YYYY">
             <i class="fas fa-calendar-days date-display-icon"></i>
-            <input type="date" id="appointmentDate"
+            <input type="date" id="appointmentDate" class="date-native"
                    min="<?= htmlspecialchars($today, ENT_QUOTES, 'UTF-8') ?>"
                    max="<?= htmlspecialchars($maxDate, ENT_QUOTES, 'UTF-8') ?>">
         </div>
@@ -670,7 +670,11 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
                     </div>
                     <div class="col-md-4">
                         <label class="form-label fw-semibold">Date of Birth *</label>
-                        <input type="date" name="DOB" id="regDOB" class="form-control" required max="<?= htmlspecialchars($today, ENT_QUOTES, 'UTF-8') ?>">
+                        <div class="date-field-wrap">
+                            <input type="text" id="regDOBDisplay" class="form-control date-display" readonly placeholder="DD-MM-YYYY">
+                            <i class="fas fa-calendar-days date-display-icon"></i>
+                            <input type="date" name="DOB" id="regDOB" class="date-native" required max="<?= htmlspecialchars($today, ENT_QUOTES, 'UTF-8') ?>">
+                        </div>
                     </div>
                     <div class="col-md-4">
                         <label class="form-label fw-semibold">Mobile *</label>
@@ -941,7 +945,7 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         booking.dateDmy = '';
         clearAfterDate();
         document.getElementById('appointmentDate').value = '';
-        syncDateDisplay();
+        syncAppointmentDateDisplay();
         document.getElementById('appointmentDate').disabled = false;
         document.getElementById('step3Next').disabled = true;
         document.getElementById('dateHint').textContent = '';
@@ -1057,16 +1061,21 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
     enableClickToOpenDate(document.getElementById('appointmentDate'));
     enableClickToOpenDate(document.getElementById('regDOB'));
 
-    // Purely visual: mirrors the real (invisible) date input's value into the
+    // Purely visual: mirrors a real (invisible) date input's value into its
     // readonly text field as DD-MM-YYYY. Does not touch the native input's
-    // value, min/max, validation, or booking.dateYmd/dateDmy in any way.
-    function syncDateDisplay() {
-        const input = document.getElementById('appointmentDate');
-        const display = document.getElementById('appointmentDateDisplay');
+    // value, min/max, required/validation, or any booking/form data.
+    function syncDateDisplay(nativeId, displayId) {
+        const input = document.getElementById(nativeId);
+        const display = document.getElementById(displayId);
         display.value = input.value ? ymdToDmy(input.value) : '';
     }
-    document.getElementById('appointmentDate').addEventListener('change', syncDateDisplay);
-    syncDateDisplay();
+    function syncAppointmentDateDisplay() { syncDateDisplay('appointmentDate', 'appointmentDateDisplay'); }
+    function syncRegDOBDisplay() { syncDateDisplay('regDOB', 'regDOBDisplay'); }
+
+    document.getElementById('appointmentDate').addEventListener('change', syncAppointmentDateDisplay);
+    document.getElementById('regDOB').addEventListener('change', syncRegDOBDisplay);
+    syncAppointmentDateDisplay();
+    syncRegDOBDisplay();
 
     function fillPatientDropdown(patients, selectUhid) {
         const select = document.getElementById('patientSelect');
@@ -1654,6 +1663,7 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
 
     document.getElementById('cancelRegisterBtn').addEventListener('click', function () {
         document.getElementById('registerForm').reset();
+        syncRegDOBDisplay();
         document.getElementById('registerPanel').style.display = 'none';
         document.getElementById('loginBookPanel').style.display = 'block';
     });
@@ -1698,6 +1708,7 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         // a second patient under the same mobile), without touching the selected
         // doctor/date/slot which live outside this form.
         form.reset();
+        syncRegDOBDisplay();
 
         document.getElementById('registerPanel').style.display = 'none';
         document.getElementById('loginBookPanel').style.display = 'block';
