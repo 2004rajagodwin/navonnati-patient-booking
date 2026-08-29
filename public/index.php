@@ -378,6 +378,22 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         }
         .spinner-box i { color: var(--brand); }
         .hint { font-size: .9rem; color: var(--muted); }
+        /* DD-MM-YYYY display for the appointment date field. The real
+           input[type=date] (#appointmentDate) is kept fully functional
+           (value, min/max, validation, native picker) but made invisible;
+           it sits on top so every click/tap still opens the native calendar.
+           #appointmentDateDisplay is a readonly text field underneath that
+           only ever shows "DD-MM-YYYY" or the picked date in that format. */
+        .date-field-wrap { position: relative; }
+        .date-field-wrap #appointmentDateDisplay { padding-right: 2.6rem; }
+        .date-field-wrap .date-display-icon {
+            position: absolute; right: .9rem; top: 50%; transform: translateY(-50%);
+            color: #6c757d; pointer-events: none;
+        }
+        .date-field-wrap input#appointmentDate {
+            position: absolute; inset: 0; width: 100%; height: 100%;
+            opacity: 0; margin: 0; padding: 0; border: 0; cursor: pointer;
+        }
         .empty-state {
             border: 1px dashed #d8c4d3; border-radius: 12px; padding: 18px; color: var(--muted);
             background: var(--brand-light); text-align: center;
@@ -548,9 +564,13 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         <div class="step-header"><span class="step-number">3</span><h3 class="step-title">Select Appointment Date</h3></div>
         <p class="hint">Doctor: <strong id="dateDoctorLabel"></strong></p>
         <label class="form-label fw-semibold">Date</label>
-        <input type="date" id="appointmentDate" class="form-control"
-               min="<?= htmlspecialchars($today, ENT_QUOTES, 'UTF-8') ?>"
-               max="<?= htmlspecialchars($maxDate, ENT_QUOTES, 'UTF-8') ?>">
+        <div class="date-field-wrap">
+            <input type="text" id="appointmentDateDisplay" class="form-control" readonly placeholder="DD-MM-YYYY">
+            <i class="fas fa-calendar-days date-display-icon"></i>
+            <input type="date" id="appointmentDate"
+                   min="<?= htmlspecialchars($today, ENT_QUOTES, 'UTF-8') ?>"
+                   max="<?= htmlspecialchars($maxDate, ENT_QUOTES, 'UTF-8') ?>">
+        </div>
         <div class="hint mt-2" id="dateHint"></div>
         <div class="d-flex justify-content-between mt-4">
             <button class="btn btn-outline-secondary" type="button" onclick="goToStep(2)"><i class="fas fa-arrow-left me-1"></i> Back</button>
@@ -589,7 +609,12 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
             </div>
 
             <div class="mb-3" id="patientNameWrap" style="display:none;">
-                <label class="form-label fw-semibold">Patient Name</label>
+                <label class="form-label fw-semibold d-flex justify-content-between align-items-center">
+                    <span>Patient Name</span>
+                    <button type="button" class="btn btn-link btn-sm p-0" id="refreshPatientsBtn" title="Refresh patient list">
+                        <i class="fas fa-rotate-right"></i>
+                    </button>
+                </label>
                 <select id="patientSelect" class="form-select">
                     <option value="">Select Patient Name</option>
                 </select>
@@ -611,6 +636,9 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
             <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
                 <button type="button" class="btn btn-submit" id="submitBookBtn" disabled>Submit</button>
                 <button type="button" class="btn btn-otp" id="getOtpBtn">Get OTP</button>
+                <button type="button" class="btn btn-outline-brand btn-sm" id="showRegisterBtn">
+                    <i class="fas fa-user-plus me-1"></i> Register New Patient
+                </button>
             </div>
         </div>
 
@@ -722,6 +750,7 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         patients: [],
         selectedPatient: null,
         otpSent: false,
+        otpForUhid: null,
         otpTimerId: null,
         otpEndsAt: 0,
     };
@@ -879,6 +908,18 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         writeLocalMap(map);
     }
 
+    /**
+     * Replace (not merge) the cached UHID list for a mobile with the backend's
+     * current patient list, so deleted/removed patients drop out of the cache too.
+     * Backend remains the source of truth; this cache only seeds the lookup hint.
+     */
+    function reconcileLocalPatients(mobile, patients) {
+        if (!mobile) return;
+        const map = readLocalMap();
+        map[mobile] = normalizeUhidList((patients || []).map((p) => p && p.uhid));
+        writeLocalMap(map);
+    }
+
     function localUhidsForMobile(mobile) {
         return normalizeUhidList(readLocalMap()[mobile]);
     }
@@ -900,6 +941,7 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         booking.dateDmy = '';
         clearAfterDate();
         document.getElementById('appointmentDate').value = '';
+        syncDateDisplay();
         document.getElementById('appointmentDate').disabled = false;
         document.getElementById('step3Next').disabled = true;
         document.getElementById('dateHint').textContent = '';
@@ -920,6 +962,7 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         booking.patients = [];
         booking.selectedPatient = null;
         booking.otpSent = false;
+        booking.otpForUhid = null;
         stopOtpTimer();
         if (clearMobile) {
             booking.mobile = '';
@@ -1014,6 +1057,17 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
     enableClickToOpenDate(document.getElementById('appointmentDate'));
     enableClickToOpenDate(document.getElementById('regDOB'));
 
+    // Purely visual: mirrors the real (invisible) date input's value into the
+    // readonly text field as DD-MM-YYYY. Does not touch the native input's
+    // value, min/max, validation, or booking.dateYmd/dateDmy in any way.
+    function syncDateDisplay() {
+        const input = document.getElementById('appointmentDate');
+        const display = document.getElementById('appointmentDateDisplay');
+        display.value = input.value ? ymdToDmy(input.value) : '';
+    }
+    document.getElementById('appointmentDate').addEventListener('change', syncDateDisplay);
+    syncDateDisplay();
+
     function fillPatientDropdown(patients, selectUhid) {
         const select = document.getElementById('patientSelect');
         select.innerHTML = '<option value="">Select Patient Name</option>';
@@ -1055,6 +1109,21 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
     function onPatientSelected() {
         const uhid = document.getElementById('patientSelect').value;
         booking.selectedPatient = booking.patients.find((p) => p.uhid === uhid) || null;
+        // An OTP was requested for a specific patient (upstream ties OTP to the
+        // patient name sent to generateOTP). If the selection no longer matches
+        // that patient, force a fresh OTP so we never book against a stale pairing.
+        if (booking.otpSent && (!booking.selectedPatient || booking.selectedPatient.uhid !== booking.otpForUhid)) {
+            booking.otpSent = false;
+            booking.otpForUhid = null;
+            stopOtpTimer();
+            document.getElementById('otpWrap').style.display = 'none';
+            document.getElementById('otpInput').value = '';
+            document.getElementById('otpHint').textContent = '';
+            document.getElementById('otpTimer').style.display = 'none';
+            document.getElementById('getOtpBtn').disabled = false;
+            document.getElementById('getOtpBtn').style.display = 'inline-block';
+            document.getElementById('resendOtpBtn').disabled = true;
+        }
         updateSubmitEnabled();
     }
 
@@ -1438,6 +1507,9 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
             return;
         }
         booking.mobile = mobile;
+        // Remember who was selected before this refresh so we can detect a
+        // patient that has been deleted/changed on the backend since then.
+        const previousUhid = booking.selectedPatient ? booking.selectedPatient.uhid : null;
         const uhids = localUhidsForMobile(mobile);
         setLoading(true, 'Checking patient...');
         const result = await callApi('lookupPatientByMobile', {
@@ -1447,24 +1519,36 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         setLoading(false);
 
         if (!result.success || !result.data || !Array.isArray(result.data.patients) || !result.data.patients.length) {
-            // No registered patient found -> keep dropdown hidden, go straight to registration.
+            // No registered patient found -> keep dropdown hidden. Backend is the
+            // source of truth, so drop any locally cached UHIDs for this mobile too.
+            reconcileLocalPatients(mobile, []);
             fillPatientDropdown([]);
             document.getElementById('patientNameWrap').style.display = 'none';
-            showToast(result.message || 'New user. Redirecting to registration...', 'warning');
+            if (previousUhid) {
+                showToast('Your previously selected patient is no longer available. Please select or register again.', 'warning');
+            } else {
+                showToast(result.message || 'New user. Redirecting to registration...', 'warning');
+            }
             showRegisterPanel();
             return;
         }
 
-        result.data.patients.forEach((p) => saveLocalPatient(mobile, p));
+        // Backend response is authoritative: replace (not merge) the local cache
+        // so patients removed/deleted upstream also disappear from the cache.
+        reconcileLocalPatients(mobile, result.data.patients);
         document.getElementById('patientNameWrap').style.display = 'block';
         fillPatientDropdown(result.data.patients);
         document.getElementById('patientLookupHint').textContent = result.data.patients.length + ' patient(s) linked to this mobile.';
+        if (previousUhid && !result.data.patients.some((p) => p.uhid === previousUhid)) {
+            showToast('Your previously selected patient is no longer available. Please select again.', 'warning');
+        }
         focusPatientDropdown();
     }
 
     document.getElementById('loginMobile').addEventListener('input', function () {
         this.value = this.value.replace(/\D+/g, '').slice(0, 10);
         booking.otpSent = false;
+        booking.otpForUhid = null;
         document.getElementById('otpWrap').style.display = 'none';
         document.getElementById('otpInput').value = '';
         stopOtpTimer();
@@ -1472,13 +1556,16 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         document.getElementById('getOtpBtn').disabled = false;
         document.getElementById('getOtpBtn').style.display = 'inline-block';
         document.getElementById('resendOtpBtn').disabled = true;
+
+        // Mobile number changed: drop any patient list/UHID tied to the previous
+        // number immediately, so nothing stale can be submitted with the new one.
+        fillPatientDropdown([]);
+        document.getElementById('patientNameWrap').style.display = 'none';
         updateSubmitEnabled();
 
         const mobile = this.value.trim();
         if (lookupTimer) clearTimeout(lookupTimer);
         if (mobile.length < 10) {
-            fillPatientDropdown([]);
-            document.getElementById('patientNameWrap').style.display = 'none';
             document.getElementById('patientLookupHint').textContent = 'Enter mobile number to load linked patients.';
             return;
         }
@@ -1533,6 +1620,7 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         }
 
         booking.otpSent = true;
+        booking.otpForUhid = booking.selectedPatient.uhid;
         document.getElementById('getOtpBtn').style.display = 'none';
         document.getElementById('otpWrap').style.display = 'block';
         document.getElementById('otpInput').value = '';
@@ -1551,7 +1639,21 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         updateSubmitEnabled();
     });
 
+    document.getElementById('showRegisterBtn').addEventListener('click', function () {
+        showRegisterPanel();
+    });
+
+    document.getElementById('refreshPatientsBtn').addEventListener('click', function () {
+        const mobile = document.getElementById('loginMobile').value.trim();
+        if (!/^[6-9]\d{9}$/.test(mobile)) {
+            showToast('Enter a valid 10-digit mobile number first', 'warning');
+            return;
+        }
+        lookupMobilePatients(mobile);
+    });
+
     document.getElementById('cancelRegisterBtn').addEventListener('click', function () {
+        document.getElementById('registerForm').reset();
         document.getElementById('registerPanel').style.display = 'none';
         document.getElementById('loginBookPanel').style.display = 'block';
     });
@@ -1592,8 +1694,15 @@ $hospitalId = htmlspecialchars(DEFAULT_HOSPITAL_ID, ENT_QUOTES, 'UTF-8');
         saveLocalPatient(booking.mobile, patient);
         document.getElementById('loginMobile').value = booking.mobile;
 
+        // Reset the registration form now so it's blank next time (e.g. registering
+        // a second patient under the same mobile), without touching the selected
+        // doctor/date/slot which live outside this form.
+        form.reset();
+
         document.getElementById('registerPanel').style.display = 'none';
         document.getElementById('loginBookPanel').style.display = 'block';
+        // Same mobile can have multiple patients: re-fetch the full list from the
+        // backend and select the one just registered, rather than assuming it's alone.
         await lookupMobilePatients(booking.mobile);
         document.getElementById('patientNameWrap').style.display = 'block';
         fillPatientDropdown(booking.patients.length ? booking.patients : [patient], patient.uhid);

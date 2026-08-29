@@ -424,15 +424,18 @@ try {
                 try {
                     $result = $client->getRegisteredPatientDetails($uhid, $mobile);
                 } catch (Exception $e) {
+                    // Transient/upstream error (not a confirmed deletion) — fall back to cache below.
+                    $result = null;
+                }
+                if ($result !== null && isset($result['Code']) && (string)$result['Code'] === '400') {
+                    // Upstream confirms this UHID no longer exists (deleted/removed) —
+                    // must NOT be resurrected from the session cache fallback below.
                     continue;
                 }
-                if (isset($result['Code']) && (string)$result['Code'] === '400') {
-                    continue;
-                }
-                if (!empty($result['Data'][0]) && is_array($result['Data'][0])) {
+                if ($result !== null && !empty($result['Data'][0]) && is_array($result['Data'][0])) {
                     $patient = normalizePatientRow($result['Data'][0], $uhid, $mobile);
                 } else {
-                    // Fall back to session cache for this UHID
+                    // Upstream unavailable/empty (not a confirmed deletion) — fall back to session cache.
                     $fallback = null;
                     foreach (findPatientsByMobile($mobile) as $row) {
                         if ((string)($row['uhid'] ?? '') === $uhid) {
@@ -450,19 +453,6 @@ try {
                 }
                 $byUhid[$patient['uhid']] = $patient;
                 rememberPatientMobile($mobile, $patient['uhid'], $patient);
-            }
-
-            // Include any remaining session-only patients not refreshed above
-            foreach (findPatientsByMobile($mobile) as $row) {
-                $u = (string)($row['uhid'] ?? '');
-                if ($u === '' || isset($byUhid[$u])) {
-                    continue;
-                }
-                $patient = normalizePatientRow($row, $u, $mobile);
-                if ($patient['fullName'] === '') {
-                    continue;
-                }
-                $byUhid[$u] = $patient;
             }
 
             $patients = array_values($byUhid);
